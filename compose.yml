@@ -99,9 +99,22 @@ services:
     cpus: 0.5
     image: lnbits/lnbits:${LNBITS_VERSION:-v1.7.1}
     network_mode: service:ts
-    # The image starts LNbits through uv, which is installed in root's home where this user
-    # can't reach it; the virtualenv's own entry point does the same.
-    command: [/app/.venv/bin/lnbits, --port, '5000', --host, 127.0.0.1, '--forwarded-allow-ips=*']
+    # LNbits gives phoenixd a few seconds at startup, then falls back for good to a wallet that
+    # can't create invoices. After a reboot Docker starts the containers in no particular order
+    # (depends_on only applies to compose), so wait until phoenixd's API answers: any HTTP reply,
+    # even 401. The image starts LNbits through uv, which is installed in root's home where this
+    # user can't reach it; the virtualenv's own entry point does the same.
+    command:
+      - sh
+      - -c
+      - >-
+        trap 'exit 143' TERM INT;
+        echo "waiting for phoenixd's API";
+        until /app/.venv/bin/python -c 'import http.client as h;
+        c = h.HTTPConnection("127.0.0.1", 9740, timeout=3); c.request("GET", "/getinfo");
+        c.getresponse()' 2>/dev/null; do sleep 2; done;
+        echo "phoenixd answers, starting LNbits";
+        exec /app/.venv/bin/lnbits --port 5000 --host 127.0.0.1 '--forwarded-allow-ips=*'
     environment:
       LNBITS_HOST: 127.0.0.1
       LNBITS_PORT: '5000'
